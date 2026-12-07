@@ -5,9 +5,10 @@
 #include <atomic>
 #include <memory>
 class QGraphicsScene; class QGraphicsView; class QSlider; class QTableWidget;
-class QListWidget;
+class QListWidget; class QTextBrowser;
 class QDoubleSpinBox; class QLabel; class QPushButton; class QTimer; class QComboBox;
 namespace orbitwatch {
+class EarthView;
 class Window : public QMainWindow {
 public:
     Window();
@@ -25,10 +26,15 @@ private:
     QTimer* timer_; QComboBox* projection_;
     std::array<double,3> extents_{1,1,1};
     QListWidget* objects_;
-    QLabel* objectsTitle_; QLabel* eventsTitle_; QLabel* details_; QLabel* clock_;
+    QLabel* objectsTitle_; QLabel* eventsTitle_; QTextBrowser* details_; QLabel* clock_;
+    QString detailsHtml_;
     QPushButton* demo100_; QPushButton* exportCsv_;
+#ifdef ORBITWATCH_HAS_3D
+    EarthView* earth_;
+#endif
     int selected_=-1;
     void setScenario(Scenario s,QString source={});
-    void render(); void run(); void exportReport(const QString& format); void updateDetails(); void showError(const QString& message);
+    void render();
+    void renderProjection(std::size_t sample, const Event* event); void run(); void exportReport(const QString& format); void updateDetails(const Event* event); void showError(const QString& message);
 };
 }

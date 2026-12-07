@@ -1,9 +1,15 @@
 #include "orbitwatch/window.hpp"
+#ifdef ORBITWATCH_HAS_3D
+#include <QQuickItem>
+#include <QQuickWidget>
+#endif
 #include <QApplication>
 #include <QComboBox>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QListWidget>
-#include <QLabel>
+#include <QTextBrowser>
+#include <QScrollBar>
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QGraphicsView>
@@ -29,6 +35,7 @@ void require(bool condition,const char* description) {
 int main(int argc,char** argv) {
     QApplication app(argc,argv);
     orbitwatch::Window window;
+    window.resize(window.minimumSize());
     window.show();
     auto* tabs=widget<QTabWidget>(window,"viewTabs");
     tabs->setCurrentIndex(tabs->count()-1);
@@ -51,6 +58,7 @@ int main(int argc,char** argv) {
                 int visible=0; auto* objects=widget<QListWidget>(window,"objectsList");
                 for(int i=0;i<objects->count();++i) if(!objects->item(i)->isHidden()) ++visible;
                 require(visible==1,"Object search did not filter loaded data"); search->clear();
+                widget<QDoubleSpinBox>(window,"thresholdInput")->setValue(200000);
                 analyze->click();
                 require(!analyze->isEnabled(),"Analyze must be disabled during work");
                 stage=1;
@@ -69,10 +77,32 @@ int main(int argc,char** argv) {
                 if(table->item(i,0)->text()=="OBJ-1" && table->item(i,1)->text()=="OBJ-2") { row=i; break; }
             require(row>=0,"Known encounter missing from GUI");
             require(table->item(row,5)->text().toDouble()==100,"Known minimum should be 100 m");
-            table->cellClicked(row,0);
-            require(slider->value()==500,"Event selection did not navigate to minimum");
-            table->selectRow(row);
-            const auto detail=widget<QLabel>(window,"selectedEventDetails")->text();
+            require(table->rowCount()>1, "Keyboard navigation requires two events");
+            auto* details = widget<QTextBrowser>(window,"selectedEventDetails");
+#ifdef ORBITWATCH_HAS_3D
+            tabs->setCurrentIndex(0);
+#endif
+            const int neighbor = row == 0 ? 1 : row - 1;
+            table->setCurrentCell(neighbor, 0);
+            slider->setValue(0);
+            const auto key = row == 0 ? Qt::Key_Up : Qt::Key_Down;
+            QKeyEvent move(QEvent::KeyPress, key, Qt::NoModifier);
+            QApplication::sendEvent(table, &move);
+            require(table->currentRow()==row, "Keyboard did not select the known event");
+            require(slider->value()==500, "Keyboard selection did not navigate to the event minimum");
+#ifdef ORBITWATCH_HAS_3D
+            auto* root = widget<QQuickWidget>(window, "earthQuickView")->rootObject();
+            require(root && root->property("firstTrackIndex").toInt()==0 &&
+                    root->property("secondTrackIndex").toInt()==1,
+                    "Keyboard selection did not update the pair on the globe");
+#endif
+            const auto detail = details->toPlainText();
+            require(detail.contains("Position B"), "Selected event details omit the second position");
+            auto* scroll = details->verticalScrollBar();
+            scroll->setValue(scroll->maximum());
+            require(scroll->isVisible() && scroll->value()>0, "Event details must scroll at the minimum window size");
+            slider->setValue(slider->value()+1);
+            require(scroll->value()==scroll->maximum(), "Time navigation reset the details scroll position");
             require(detail.contains("OBJ-1") && detail.contains("OBJ-2") && detail.contains("100.000 m"),"Event details do not match actual result");
             require(widget<QPushButton>(window,"exportCsvButton")->isEnabled(),"CSV export not enabled");
             widget<QPushButton>(window,"focusEventButton")->click();

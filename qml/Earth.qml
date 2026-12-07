@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick3D
 
@@ -6,11 +7,21 @@ Rectangle {
     id: root
     objectName: "earthScene"
     color: "#020304"
+    property Instancing markerInstances
+    property int objectCount: 0
+    property int outOfRangeObjects: 0
+    property Geometry firstTrackGeometry
+    property Geometry secondTrackGeometry
+    property int firstTrackIndex: -1
+    property int secondTrackIndex: -1
+    property string pairDistance
     property real yaw: 0
     property real pitch: -12
     property real cameraDistance: 315
     readonly property real minimumDistance: 165
     readonly property real maximumDistance: 650
+    // Beyond this radius, no camera rotation or zoom can bring a position into view.
+    readonly property real maximumRenderableRadius: maximumDistance + camera.clipFar
 
     function resetCamera() {
         yaw = 0
@@ -83,6 +94,40 @@ Rectangle {
                 fragmentShader: "atmosphere.frag"
             }
         }
+        PrincipledMaterial {
+            id: objectMaterial
+            lighting: PrincipledMaterial.NoLighting
+            baseColor: "white"
+        }
+        PrincipledMaterial {
+            id: firstTrackMaterial
+            lighting: PrincipledMaterial.NoLighting
+            baseColor: "#ff665a"
+        }
+        PrincipledMaterial {
+            id: secondTrackMaterial
+            lighting: PrincipledMaterial.NoLighting
+            baseColor: "#ffc05c"
+        }
+        Model {
+            objectName: "firstTrack"
+            geometry: root.firstTrackGeometry
+            materials: firstTrackMaterial
+            visible: root.firstTrackIndex >= 0
+        }
+        Model {
+            objectName: "secondTrack"
+            geometry: root.secondTrackGeometry
+            materials: secondTrackMaterial
+            visible: root.secondTrackIndex >= 0
+        }
+        Model {
+            objectName: "objectMarkers"
+            source: "#Sphere"
+            instancing: root.markerInstances
+            materials: objectMaterial
+            visible: root.objectCount > 0
+        }
     }
     MouseArea {
         anchors.fill: parent
@@ -105,7 +150,14 @@ Rectangle {
         anchors.margins: 24
         spacing: 7
         Text { text: "EARTH"; color: "#e0e4e8"; font.pixelSize: 19; font.weight: Font.Medium }
-        Text { text: "REFERENCE GLOBE"; color: "#737e89"; font.pixelSize: 10; font.letterSpacing: 0.5 }
+        Text { text: "SCENARIO POSITIONS"; color: "#737e89"; font.pixelSize: 10; font.letterSpacing: 0.5 }
+        Row {
+            visible: root.firstTrackIndex >= 0 && root.secondTrackIndex >= 0
+            spacing: 8
+            Text { text: "Object A"; color: firstTrackMaterial.baseColor; font.pixelSize: 12 }
+            Text { text: "Object B"; color: secondTrackMaterial.baseColor; font.pixelSize: 12 }
+            Text { text: root.pairDistance + " m apart"; color: "#e0e4e8"; font.pixelSize: 12 }
+        }
     }
     Rectangle {
         anchors.right: parent.right
@@ -120,6 +172,24 @@ Rectangle {
         MouseArea { id: resetMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.resetCamera() }
     }
     Text {
+        objectName: "rangeWarning"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: controls.top
+        anchors.leftMargin: 20
+        anchors.rightMargin: 20
+        anchors.bottomMargin: 8
+        visible: root.outOfRangeObjects > 0
+        wrapMode: Text.WordWrap
+        text: qsTr("At this sample, %1 of %2 objects are outside the 3D display range. See 2D Analysis.")
+              .arg(root.outOfRangeObjects).arg(root.objectCount)
+        color: "#ffc05c"
+        font.pixelSize: 13
+        style: Text.Outline
+        styleColor: root.color
+    }
+    Text {
+        id: controls
         anchors.left: parent.left
         anchors.bottom: parent.bottom
         anchors.margins: 20

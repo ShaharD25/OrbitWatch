@@ -16,6 +16,7 @@ Window::Window() {
         QWidget { color: #dce7f5; font-size: 12px; }
         QLabel { background: transparent; border: none; }
         QLabel#brand { font-size: 23px; font-weight: 600; }
+        QTextBrowser#selectedEventDetails { background: #0d1726; }
         QLabel#muted { color: #899db7; font-size: 11px; }
         QLabel#sectionTitle { font-size: 15px; font-weight: 600; padding-bottom: 7px; }
         QFrame#panel { background: #0d1726; border: 1px solid #20324a; border-radius: 8px; }
@@ -79,15 +80,15 @@ Window::Window() {
     scene_=new QGraphicsScene(this); view_=new QGraphicsView(scene_); view_->setRenderHint(QPainter::Antialiasing);
     auto* tabs=new QTabWidget; tabs->setObjectName("viewTabs");
 #ifdef ORBITWATCH_HAS_3D
-    tabs->addTab(new EarthView,"3D View");
+    earth_=new EarthView;
+    tabs->addTab(earth_,"3D View");
 #endif
     tabs->addTab(view_,"2D Analysis"); middleLayout->addWidget(tabs,1);
     auto* playbackPanel=new QFrame; playbackPanel->setObjectName("panel"); auto* playback=new QHBoxLayout(playbackPanel);
-    auto* previous=new QPushButton("‹"); auto* play=new QPushButton("Play / Pause"); auto* next=new QPushButton("›");
+    auto* previous=new QPushButton("‹"); auto* play=new QPushButton("Play / Pause"); play->setObjectName("playButton"); auto* next=new QPushButton("›");
     previous->setToolTip("Previous sample"); next->setToolTip("Next sample");
     playback->addWidget(previous); playback->addWidget(play); playback->addWidget(next);
     time_=new QSlider(Qt::Horizontal); playback->addWidget(time_,1); clock_=new QLabel; playback->addWidget(clock_); middleLayout->addWidget(playbackPanel);
-    auto* referenceNote=new QLabel("3D: Earth reference only  •  2D: loaded trajectories and sampled encounters"); referenceNote->setObjectName("muted"); referenceNote->setWordWrap(true); middleLayout->addWidget(referenceNote);
     columns->addWidget(middle);
     auto* right=new QWidget; right->setMinimumWidth(330); right->setMaximumWidth(480);
     auto* rightLayout=new QVBoxLayout(right); rightLayout->setContentsMargins(0,0,0,0); rightLayout->setSpacing(12);
@@ -96,9 +97,15 @@ Window::Window() {
     table_->setEditTriggers(QAbstractItemView::NoEditTriggers); table_->setSelectionBehavior(QAbstractItemView::SelectRows); table_->setSelectionMode(QAbstractItemView::SingleSelection);
     table_->verticalHeader()->hide(); table_->setShowGrid(false); table_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     table_->setColumnHidden(2,true); table_->setColumnHidden(3,true); table_->horizontalHeader()->moveSection(5,4);
-    eventsCard->addWidget(table_,1); rightLayout->setStretch(0,1);
+    eventsCard->addWidget(table_,1); rightLayout->setStretch(0, 2);
     auto* selectedCard=card("Selected event",rightLayout);
-    details_=new QLabel("Run analysis and select an event."); details_->setObjectName("selectedEventDetails"); details_->setWordWrap(true); details_->setTextInteractionFlags(Qt::TextSelectableByMouse); selectedCard->addWidget(details_);
+    rightLayout->setStretch(1, 1);
+    details_=new QTextBrowser;
+    details_->setObjectName("selectedEventDetails");
+    details_->setMinimumHeight(110);
+    details_->setFrameShape(QFrame::NoFrame);
+    details_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    selectedCard->addWidget(details_, 1);
     auto* focus=new QPushButton("View event in 2D"); focus->setObjectName("focusEventButton"); selectedCard->addWidget(focus);
     auto* exportCard=card("Export report",rightLayout); auto* exports=new QHBoxLayout;
     export_=new QPushButton("JSON"); exportCsv_=new QPushButton("CSV"); export_->setEnabled(false); exportCsv_->setEnabled(false); exports->addWidget(export_); exports->addWidget(exportCsv_); exportCard->addLayout(exports);
@@ -120,7 +127,20 @@ Window::Window() {
     connect(export_,&QPushButton::clicked,this,[this]{ exportReport("json"); });
     connect(exportCsv_,&QPushButton::clicked,this,[this]{ exportReport("csv"); });
     connect(threshold_,&QDoubleSpinBox::valueChanged,this,[this]{ has_result_=false; export_->setEnabled(false); exportCsv_->setEnabled(false); selected_=-1; table_->setRowCount(0); render(); });
-    connect(table_,&QTableWidget::cellClicked,this,[this](int row,int){ selected_=row; timer_->stop(); time_->setValue(static_cast<int>(result_.events.at(row).minimum)); render(); });
+    const auto selectEvent = [this](int row) {
+        if (!has_result_ || row < 0 || static_cast<std::size_t>(row) >= result_.events.size()) return;
+        const auto sample = static_cast<int>(result_.events[row].minimum);
+        if (selected_ == row && time_->value() == sample && !timer_->isActive()) return;
+        selected_ = row;
+        timer_->stop();
+        if (time_->value() == sample) render();
+        else time_->setValue(sample);
+    };
+    connect(table_, &QTableWidget::currentCellChanged, this,
+            [selectEvent](int row, int, int previousRow, int) {
+                if (row != previousRow) selectEvent(row);
+            });
+    connect(table_, &QTableWidget::cellClicked, this, selectEvent);
     connect(focus,&QPushButton::clicked,this,[this,tabs]{ if(has_result_ && selected_>=0) { tabs->setCurrentWidget(view_); time_->setValue(static_cast<int>(result_.events.at(selected_).minimum)); render(); } });
     connect(&watcher_,&QFutureWatcher<Result>::finished,this,[this]{
         analyze_->setEnabled(true); open_->setEnabled(true); demo_->setEnabled(true); demo100_->setEnabled(true); threshold_->setEnabled(true);
@@ -131,7 +151,7 @@ Window::Window() {
                 for(int col=0;col<6;++col) table_->setItem(row,col,new QTableWidgetItem(values[col])); ++row;
             }
             export_->setEnabled(true); exportCsv_->setEnabled(true);
-            if(!result_.events.empty()) { selected_=0; table_->selectRow(0); time_->setValue(static_cast<int>(result_.events[0].minimum)); }
+            if(!result_.events.empty()) table_->setCurrentCell(0, 0);
             render();
         } catch(const std::exception& e) { status_->setText(e.what()); } catch(...) { status_->setText("Analysis failed"); }
     });
@@ -162,54 +182,68 @@ void Window::setScenario(Scenario s,QString source) {
 void Window::run() {
     timer_->stop(); has_result_=false; selected_=-1; table_->setRowCount(0); export_->setEnabled(false); exportCsv_->setEnabled(false);
     analyze_->setEnabled(false); open_->setEnabled(false); demo_->setEnabled(false); demo100_->setEnabled(false); threshold_->setEnabled(false);
-    updateDetails(); eventsTitle_->setText("Proximity events — analyzing…");
+    render(); eventsTitle_->setText("Proximity events — analyzing…");
     status_->setText("Analyzing in background…"); cancel_=std::make_shared<std::atomic_bool>(false);
     auto s=scenario_; auto flag=cancel_; double threshold=threshold_->value();
     watcher_.setFuture(QtConcurrent::run([s,flag,threshold]{ return analyze(*s,threshold,[flag]{return flag->load();}); }));
 }
 void Window::render() {
     if(!scenario_) return;
-    scene_->clear(); auto k=static_cast<std::size_t>(time_->value());
+    const auto k = static_cast<std::size_t>(time_->value());
+    const Event* event = has_result_ && selected_>=0 ? &result_.events.at(selected_) : nullptr;
+#ifdef ORBITWATCH_HAS_3D
+    if (!earth_->isHidden()) earth_->setSample(scenario_, k, event);
+    else
+#endif
+        renderProjection(k, event);
+    clock_->setText(QString("%1 / %2 s").arg(scenario_->times_us[k]/1e6,0,'f',0).arg(scenario_->times_us.back()/1e6,0,'f',0));
+    eventsTitle_->setText(has_result_?QString("Proximity events (%1)").arg(result_.events.size()):"Proximity events — not analyzed");
+    status_->setText(QString("Ready    •    Objects: %1    |    Events: %2    |    Sample: %3 / %4    |    Distances: 3D, sampled")
+        .arg(scenario_->objects.size()).arg(has_result_?QString::number(result_.events.size()):QString("—")).arg(k+1).arg(scenario_->times_us.size()));
+    updateDetails(event);
+}
+void Window::renderProjection(std::size_t k, const Event* event) {
+    scene_->clear();
     const int p=projection_->currentIndex(), x=p==2?1:0, y=p==0?1:2;
     // Scene coordinates in km; scientific state remains in metres.
     double extent=std::max(extents_[x],extents_[y]);
     extent*=1.05; scene_->setSceneRect(-extent,-extent,2*extent,2*extent);
     QPen axesPen(Qt::lightGray); axesPen.setCosmetic(true);
     scene_->addLine(-extent,0,extent,0,axesPen); scene_->addLine(0,-extent,0,extent,axesPen);
-    QString first,second;
-    if(has_result_ && selected_>=0) { const auto& e=result_.events.at(selected_); first=QString::fromStdString(e.first); second=QString::fromStdString(e.second); }
     double radius=extent/160;
     for(const auto& o:scenario_->objects) {
-        const QString id=QString::fromStdString(o.id); bool selected=id==first || id==second;
+        const QString id=QString::fromStdString(o.id); bool selected=event && (o.id==event->first || o.id==event->second);
         if(selected) { QPainterPath path; bool initial=true; for(const auto& pos:o.positions) { QPointF pt(pos[x]/1000,-pos[y]/1000); if(initial){path.moveTo(pt);initial=false;}else path.lineTo(pt); } QPen pathPen(Qt::darkRed); pathPen.setCosmetic(true); pathPen.setWidthF(1.5); auto* item=scene_->addPath(path,pathPen); item->setOpacity(.5); item->setZValue(1); }
         const auto& pos=o.positions[k]; auto* item=scene_->addEllipse(pos[x]/1000-radius,-pos[y]/1000-radius,2*radius,2*radius,QPen(Qt::NoPen),QBrush(selected?Qt::red:QColor(35,110,210))); item->setToolTip(id); if(selected) item->setZValue(2);
     }
     view_->fitInView(scene_->sceneRect(),Qt::KeepAspectRatio);
-    clock_->setText(QString("%1 / %2 s").arg(scenario_->times_us[k]/1e6,0,'f',0).arg(scenario_->times_us.back()/1e6,0,'f',0));
-    eventsTitle_->setText(has_result_?QString("Proximity events (%1)").arg(result_.events.size()):"Proximity events — not analyzed");
-    status_->setText(QString("Ready    •    Objects: %1    |    Events: %2    |    Sample: %3 / %4    |    Distances: 3D, sampled")
-        .arg(scenario_->objects.size()).arg(has_result_?QString::number(result_.events.size()):QString("—")).arg(k+1).arg(scenario_->times_us.size()));
-    updateDetails();
 }
-void Window::updateDetails() {
+void Window::updateDetails(const Event* event) {
     auto* focus=findChild<QPushButton*>("focusEventButton");
-    const bool valid=has_result_ && selected_>=0 && static_cast<std::size_t>(selected_)<result_.events.size();
-    focus->setEnabled(valid);
-    if(!valid) { details_->setText(has_result_?"No event selected.":"Run analysis and select an event."); return; }
-    const auto& event=result_.events.at(selected_);
+    focus->setEnabled(event != nullptr);
+    if (!event) {
+        detailsHtml_.clear();
+        const QString message = has_result_ ? "No event selected." : "Run analysis and select an event.";
+        if (details_->toPlainText() != message) details_->setPlainText(message);
+        return;
+    }
     auto position=[&](const std::string& id) {
         const auto it=std::find_if(scenario_->objects.begin(),scenario_->objects.end(),[&](const Object& object){return object.id==id;});
         if(it==scenario_->objects.end()) return QString("Unavailable");
-        const auto& p=it->positions[event.minimum];
+        const auto& p=it->positions[event->minimum];
         return QString("(%1, %2, %3) km").arg(p[0]/1000,0,'f',2).arg(p[1]/1000,0,'f',2).arg(p[2]/1000,0,'f',2);
     };
-    details_->setText(QString("<p><b>Object A</b> &nbsp; %1<br><b>Object B</b> &nbsp; %2</p>"
+    const auto html = QString("<p><b>Object A</b> &nbsp; %1<br><b>Object B</b> &nbsp; %2</p>"
         "<p>Minimum distance &nbsp; <b>%3 m</b><br>Closest sample &nbsp; <b>%4 s</b><br>Sampled interval &nbsp; %5–%6 s</p>"
         "<p>Position A<br>%7<br>Position B<br>%8</p>")
-        .arg(QString::fromStdString(event.first).toHtmlEscaped(),QString::fromStdString(event.second).toHtmlEscaped())
-        .arg(event.distance_m,0,'f',3).arg(scenario_->times_us[event.minimum]/1e6,0,'f',3)
-        .arg(scenario_->times_us[event.start]/1e6,0,'f',3).arg(scenario_->times_us[event.end]/1e6,0,'f',3)
-        .arg(position(event.first),position(event.second)));
+        .arg(QString::fromStdString(event->first).toHtmlEscaped(),QString::fromStdString(event->second).toHtmlEscaped())
+        .arg(event->distance_m,0,'f',3).arg(scenario_->times_us[event->minimum]/1e6,0,'f',3)
+        .arg(scenario_->times_us[event->start]/1e6,0,'f',3).arg(scenario_->times_us[event->end]/1e6,0,'f',3)
+        .arg(position(event->first),position(event->second));
+    if (html != detailsHtml_) {
+        details_->setHtml(html);
+        detailsHtml_ = html;
+    }
 }
 void Window::exportReport(const QString& format) {
     if(!has_result_) return;

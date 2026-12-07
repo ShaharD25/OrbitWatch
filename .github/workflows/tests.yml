@@ -1,0 +1,32 @@
+name: Build and test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    strategy:
+      matrix:
+        quick3d: ['ON', 'OFF']
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates fonts-dejavu-core git build-essential cmake python3 \
+            qt6-base-dev qt6-declarative-dev qt6-quick3d-dev \
+            qml6-module-qtquick qml6-module-qtquick3d qml6-module-qtqml-workerscript
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DORBITWATCH_BUILD_3D=${{ matrix.quick3d }}
+      - name: Build
+        run: cmake --build build --parallel 2
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
