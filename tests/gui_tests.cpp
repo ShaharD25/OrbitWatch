@@ -82,6 +82,19 @@ int main(int argc,char** argv) {
 #ifdef ORBITWATCH_HAS_3D
             tabs->setCurrentIndex(0);
 #endif
+            auto* filter = widget<QLineEdit>(window, "eventSearch");
+            filter->setText("missing-id");
+            require(table->currentRow() == -1 && exportButton->isEnabled() &&
+                    !widget<QPushButton>(window, "focusEventButton")->isEnabled(),
+                    "Empty filter results should clear selection and retain full export");
+            filter->setText(" obj-2 ");
+            require(!table->isRowHidden(row) && table->currentRow() >= 0, "Second object match missing");
+            for (int i = 0; i < table->rowCount(); ++i) {
+                const bool match = table->item(i,0)->text().contains("OBJ-2") ||
+                                   table->item(i,1)->text().contains("OBJ-2");
+                require(table->isRowHidden(i) != match, "Incorrect event visibility");
+            }
+            filter->clear();
             const int neighbor = row == 0 ? 1 : row - 1;
             table->setCurrentCell(neighbor, 0);
             slider->setValue(0);

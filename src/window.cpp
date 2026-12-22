@@ -97,6 +97,38 @@ Window::Window() {
     table_->setEditTriggers(QAbstractItemView::NoEditTriggers); table_->setSelectionBehavior(QAbstractItemView::SelectRows); table_->setSelectionMode(QAbstractItemView::SingleSelection);
     table_->verticalHeader()->hide(); table_->setShowGrid(false); table_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     table_->setColumnHidden(2,true); table_->setColumnHidden(3,true); table_->horizontalHeader()->moveSection(5,4);
+    auto* eventSearch = new QLineEdit;
+    eventSearch->setObjectName("eventSearch");
+    eventSearch->setPlaceholderText("Filter events by object ID");
+    eventSearch->setClearButtonEnabled(true);
+    eventSearch->setToolTip("Search either object. Exports include all events.");
+    eventsCard->addWidget(eventSearch);
+    const auto filterEvents = [this, eventSearch] {
+        if (!has_result_) return;
+        const auto query = eventSearch->text().trimmed();
+        int first = -1;
+        int visible = 0;
+        for (int row = 0; row < table_->rowCount(); ++row) {
+            const bool match = table_->item(row, 0)->text().contains(query, Qt::CaseInsensitive)
+                            || table_->item(row, 1)->text().contains(query, Qt::CaseInsensitive);
+            table_->setRowHidden(row, !match);
+            if (match) {
+                if (first < 0) first = row;
+                ++visible;
+            }
+        }
+        const int total = table_->rowCount();
+        eventsTitle_->setText(query.isEmpty() ? QString("Proximity events (%1)").arg(total)
+                                              : QString("Proximity events (%1/%2)").arg(visible).arg(total));
+        if (first < 0) {
+            table_->setCurrentCell(-1, -1);
+            selected_ = -1;
+            render();
+        } else if (selected_ < 0 || table_->isRowHidden(selected_)) {
+            table_->setCurrentCell(first, 0);
+        }
+    };
+    connect(eventSearch, &QLineEdit::textChanged, this, filterEvents);
     eventsCard->addWidget(table_,1); rightLayout->setStretch(0, 2);
     auto* selectedCard=card("Selected event",rightLayout);
     rightLayout->setStretch(1, 1);
@@ -142,16 +174,16 @@ Window::Window() {
             });
     connect(table_, &QTableWidget::cellClicked, this, selectEvent);
     connect(focus,&QPushButton::clicked,this,[this,tabs]{ if(has_result_ && selected_>=0) { tabs->setCurrentWidget(view_); time_->setValue(static_cast<int>(result_.events.at(selected_).minimum)); render(); } });
-    connect(&watcher_,&QFutureWatcher<Result>::finished,this,[this]{
+    connect(&watcher_,&QFutureWatcher<Result>::finished,this,[this,filterEvents]{
         analyze_->setEnabled(true); open_->setEnabled(true); demo_->setEnabled(true); demo100_->setEnabled(true); threshold_->setEnabled(true);
-        if(cancel_ && cancel_->load()) { status_->setText("Analysis cancelled"); return; }
+        if(cancel_ && cancel_->load()) { render(); status_->setText("Analysis cancelled"); return; }
         try { result_=watcher_.result(); has_result_=true; table_->setRowCount(static_cast<int>(result_.events.size()));
             int row=0; for(const auto& e:result_.events) {
                 QStringList values{QString::fromStdString(e.first),QString::fromStdString(e.second),QString::number(scenario_->times_us[e.start]/1e6,'f',3),QString::number(scenario_->times_us[e.end]/1e6,'f',3),QString::number(scenario_->times_us[e.minimum]/1e6,'f',3),QString::number(e.distance_m,'f',3)};
                 for(int col=0;col<6;++col) table_->setItem(row,col,new QTableWidgetItem(values[col])); ++row;
             }
             export_->setEnabled(true); exportCsv_->setEnabled(true);
-            if(!result_.events.empty()) table_->setCurrentCell(0, 0);
+            filterEvents();
             render();
         } catch(const std::exception& e) { status_->setText(e.what()); } catch(...) { status_->setText("Analysis failed"); }
     });
@@ -182,7 +214,7 @@ void Window::setScenario(Scenario s,QString source) {
 void Window::run() {
     timer_->stop(); has_result_=false; selected_=-1; table_->setRowCount(0); export_->setEnabled(false); exportCsv_->setEnabled(false);
     analyze_->setEnabled(false); open_->setEnabled(false); demo_->setEnabled(false); demo100_->setEnabled(false); threshold_->setEnabled(false);
-    render(); eventsTitle_->setText("Proximity events — analyzing…");
+    render();
     status_->setText("Analyzing in background…"); cancel_=std::make_shared<std::atomic_bool>(false);
     auto s=scenario_; auto flag=cancel_; double threshold=threshold_->value();
     watcher_.setFuture(QtConcurrent::run([s,flag,threshold]{ return analyze(*s,threshold,[flag]{return flag->load();}); }));
@@ -197,7 +229,7 @@ void Window::render() {
 #endif
         renderProjection(k, event);
     clock_->setText(QString("%1 / %2 s").arg(scenario_->times_us[k]/1e6,0,'f',0).arg(scenario_->times_us.back()/1e6,0,'f',0));
-    eventsTitle_->setText(has_result_?QString("Proximity events (%1)").arg(result_.events.size()):"Proximity events — not analyzed");
+    if (!has_result_) eventsTitle_->setText(analyze_->isEnabled() ? "Proximity events — not analyzed" : "Proximity events — analyzing…");
     status_->setText(QString("Ready    •    Objects: %1    |    Events: %2    |    Sample: %3 / %4    |    Distances: 3D, sampled")
         .arg(scenario_->objects.size()).arg(has_result_?QString::number(result_.events.size()):QString("—")).arg(k+1).arg(scenario_->times_us.size()));
     updateDetails(event);
